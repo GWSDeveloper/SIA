@@ -17,15 +17,8 @@ class FastCommandRouterTest {
     private val apps = listOf("YouTube", "WhatsApp", "Instagram", "Spotify", "Chrome")
 
     @Test
-    fun `torch commands route instantly in English, Hinglish, and Hindi`() {
-        val casesOn = listOf(
-            "torch on",
-            "torch chalu kar do",
-            "torch jala do",
-            "flashlight enable please",
-            "टॉर्च ऑन कर दो",
-            "लाइट जला दो"
-        )
+    fun `English torch commands route instantly`() {
+        val casesOn = listOf("open torch", "turn on torch", "torch on", "turn on flashlight", "flashlight on", "enable flashlight")
         for (input in casesOn) {
             val call = FastCommandRouter.tryRouteWithLabels(input, apps)
             assertNotNull("Expected fast route for: $input", call)
@@ -33,7 +26,7 @@ class FastCommandRouterTest {
             assertEquals("on", call.toolParams["state"])
         }
 
-        val casesOff = listOf("torch off", "torch band kardo", "flashlight off", "टॉर्च बंद करो")
+        val casesOff = listOf("turn off torch", "torch off", "turn off flashlight", "flashlight off", "disable torch")
         for (input in casesOff) {
             val call = FastCommandRouter.tryRouteWithLabels(input, apps)
             assertNotNull("Expected fast route for: $input", call)
@@ -43,34 +36,61 @@ class FastCommandRouterTest {
     }
 
     @Test
-    fun `volume, brightness, media, and exact app launches route instantly`() {
-        val vol = FastCommandRouter.tryRouteWithLabels("volume 65 percent", apps)
-        assertEquals("set_volume", vol?.toolName)
-        assertEquals("65", vol?.toolParams?.get("level"))
+    fun `connectivity commands route instantly in English`() {
+        assertEquals("toggle_wifi", FastCommandRouter.tryRouteWithLabels("open wifi", apps)?.toolName)
+        assertEquals("on", FastCommandRouter.tryRouteWithLabels("turn on wifi", apps)?.toolParams?.get("state"))
+        assertEquals("off", FastCommandRouter.tryRouteWithLabels("turn off wifi", apps)?.toolParams?.get("state"))
 
-        val mute = FastCommandRouter.tryRouteWithLabels("awaz mute kardo", apps)
-        assertEquals("set_volume", mute?.toolName)
-        assertEquals("0", mute?.toolParams?.get("level"))
+        assertEquals("toggle_mobile_data", FastCommandRouter.tryRouteWithLabels("open data", apps)?.toolName)
+        assertEquals("on", FastCommandRouter.tryRouteWithLabels("turn on mobile data", apps)?.toolParams?.get("state"))
+        assertEquals("off", FastCommandRouter.tryRouteWithLabels("turn off data", apps)?.toolParams?.get("state"))
 
-        val bright = FastCommandRouter.tryRouteWithLabels("brightness full", apps)
-        assertEquals("set_brightness", bright?.toolName)
-        assertEquals("100", bright?.toolParams?.get("level"))
+        assertEquals("toggle_bluetooth", FastCommandRouter.tryRouteWithLabels("open bluetooth", apps)?.toolName)
+        assertEquals("on", FastCommandRouter.tryRouteWithLabels("turn on bluetooth", apps)?.toolParams?.get("state"))
+        assertEquals("off", FastCommandRouter.tryRouteWithLabels("turn off bluetooth", apps)?.toolParams?.get("state"))
+
+        assertEquals("open_system_settings", FastCommandRouter.tryRouteWithLabels("open hotspot", apps)?.toolName)
+    }
+
+    @Test
+    fun `camera, photo, selfie, volume, brightness, media, and open app route instantly`() {
+        assertEquals("open_camera", FastCommandRouter.tryRouteWithLabels("open camera", apps)?.toolName)
+        assertEquals("take_photo", FastCommandRouter.tryRouteWithLabels("take a photo", apps)?.toolName)
+        assertEquals("take_photo", FastCommandRouter.tryRouteWithLabels("take a picture", apps)?.toolName)
+        assertEquals("take_selfie", FastCommandRouter.tryRouteWithLabels("take a selfie", apps)?.toolName)
+        assertEquals("take_selfie", FastCommandRouter.tryRouteWithLabels("open selfie camera", apps)?.toolName)
+
+        assertEquals("65", FastCommandRouter.tryRouteWithLabels("set volume to 65", apps)?.toolParams?.get("level"))
+        assertEquals("up", FastCommandRouter.tryRouteWithLabels("volume up", apps)?.toolParams?.get("direction"))
+        assertEquals("down", FastCommandRouter.tryRouteWithLabels("lower volume", apps)?.toolParams?.get("direction"))
+        assertEquals("0", FastCommandRouter.tryRouteWithLabels("mute", apps)?.toolParams?.get("level"))
+
+        assertEquals("100", FastCommandRouter.tryRouteWithLabels("brightness full", apps)?.toolParams?.get("level"))
+        assertEquals("up", FastCommandRouter.tryRouteWithLabels("increase brightness", apps)?.toolParams?.get("direction"))
+        assertEquals("down", FastCommandRouter.tryRouteWithLabels("brightness down", apps)?.toolParams?.get("direction"))
 
         assertEquals("pause", FastCommandRouter.tryRouteWithLabels("pause music", apps)?.toolName)
-        assertEquals("next", FastCommandRouter.tryRouteWithLabels("agla gaana", apps)?.toolName)
-        assertEquals("open_camera", FastCommandRouter.tryRouteWithLabels("camera kholo", apps)?.toolName)
+        assertEquals("next", FastCommandRouter.tryRouteWithLabels("next song", apps)?.toolName)
+        assertEquals("close_app", FastCommandRouter.tryRouteWithLabels("go home", apps)?.toolName)
 
-        val yt = FastCommandRouter.tryRouteWithLabels("YouTube kholo", apps)
+        val yt = FastCommandRouter.tryRouteWithLabels("open YouTube", apps)
         assertEquals("open_app", yt?.toolName)
         assertEquals("YouTube", yt?.toolParams?.get("app_name"))
     }
 
     @Test
-    fun `compound, conversational, ambiguous, and question utterances go to LLM`() {
-        assertNull(FastCommandRouter.tryRouteWithLabels("torch on karo aur youtube kholo", apps))
+    fun `Hinglish, Hindi, compound, conversational, and question utterances go to LLM`() {
+        // Non-English / Hinglish must NOT be consumed by the English fast path
+        assertNull(FastCommandRouter.tryRouteWithLabels("torch chalu kar do", apps))
+        assertNull(FastCommandRouter.tryRouteWithLabels("torch band kardo", apps))
+        assertNull(FastCommandRouter.tryRouteWithLabels("youtube kholo", apps))
+        assertNull(FastCommandRouter.tryRouteWithLabels("टॉर्च ऑन कर दो", apps))
+        assertNull(FastCommandRouter.tryRouteWithLabels("लाइट जला दो", apps))
         assertNull(FastCommandRouter.tryRouteWithLabels("aaj mood off hai", apps))
-        assertNull(FastCommandRouter.tryRouteWithLabels("open kardo", apps))
-        assertNull(FastCommandRouter.tryRouteWithLabels("torch kaise on hoti hai?", apps))
+
+        // Compound / ambiguous / question
+        assertNull(FastCommandRouter.tryRouteWithLabels("turn on torch and open youtube", apps))
+        assertNull(FastCommandRouter.tryRouteWithLabels("how do I turn on torch?", apps))
         assertNull(FastCommandRouter.tryRouteWithLabels("open unknownappxyz", apps))
         assertNull(FastCommandRouter.tryRouteWithLabels("who won today's match?", apps))
     }

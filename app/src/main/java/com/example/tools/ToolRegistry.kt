@@ -33,6 +33,8 @@ object ToolRegistry {
         )),
         ToolDefinition("close_app", "Return to the Android home screen. Android does not allow force-stopping arbitrary apps.", emptyList()),
         ToolDefinition("open_camera", "Open the phone camera app.", emptyList()),
+        ToolDefinition("take_photo", "Open the camera ready to take a photo.", emptyList()),
+        ToolDefinition("take_selfie", "Open the front camera ready to take a selfie.", emptyList()),
         ToolDefinition("vibrate", "Vibrate the phone for a short duration.", listOf(
             ToolParameter("duration_ms", "number", "Duration in milliseconds, from 1 to 5000")
         )),

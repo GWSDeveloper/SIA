@@ -43,13 +43,17 @@ class AndroidActionExecutor(private val context: Context) {
                 // Individual LLM-facing tools delegate to existing Android implementations.
                 "toggle_torch" -> handleToggleTorch(params["state"] ?: "toggle")
                 "set_brightness" -> handleSetBrightness(params["level"]?.toIntOrNull() ?: 50)
+                "adjust_brightness" -> handleAdjustBrightness(params["direction"] ?: "up")
                 "set_volume" -> handleSetVolume(params["level"]?.toIntOrNull() ?: 50)
+                "adjust_volume" -> handleAdjustVolume(params["direction"] ?: "up")
                 "toggle_wifi" -> handleDeviceAgent(mapOf("action" to "wifi_${params["state"]?.lowercase(Locale.ROOT) ?: "on"}"))
                 "toggle_bluetooth" -> handleDeviceAgent(mapOf("action" to "bluetooth_${params["state"]?.lowercase(Locale.ROOT) ?: "on"}"))
                 "toggle_mobile_data" -> handleDeviceAgent(mapOf("action" to "mobile_data_${params["state"]?.lowercase(Locale.ROOT) ?: "on"}"))
                 "open_app" -> handleOpenApp(params["app_name"] ?: "")
                 "close_app" -> handleAppAgent(mapOf("action" to "close"))
                 "open_camera" -> handleOpenApp("Camera")
+                "take_photo" -> handleTakePhoto(frontCamera = false)
+                "take_selfie" -> handleTakePhoto(frontCamera = true)
                 "vibrate" -> handleVibrate(params["duration_ms"]?.toLongOrNull() ?: 250L)
                 "send_sms" -> handleSendSms(params["number"] ?: "", params["message"] ?: "")
                 "user_perma_memory" -> handlePermanentMemory(params)
@@ -425,6 +429,70 @@ class AndroidActionExecutor(private val context: Context) {
             status = ToolResultStatus.SUCCESS,
             message = "Music volume set to $clamped%."
         )
+    }
+
+    private fun handleAdjustVolume(direction: String): ToolExecutionResult {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return ToolExecutionResult(ToolResultStatus.UNSUPPORTED, "Audio service unavailable.")
+
+        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val step = (maxVolume * 0.20f).toInt().coerceAtLeast(1)
+        val target = when (direction.lowercase(Locale.ROOT)) {
+            "up" -> (current + step).coerceAtMost(maxVolume)
+            "down" -> (current - step).coerceAtLeast(0)
+            "unmute" -> if (current == 0) (maxVolume * 0.50f).toInt().coerceAtLeast(1) else current
+            else -> current
+        }
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+        val percent = (target * 100) / maxVolume
+        return ToolExecutionResult(
+            status = ToolResultStatus.SUCCESS,
+            message = "Music volume set to $percent%."
+        )
+    }
+
+    private fun handleAdjustBrightness(direction: String): ToolExecutionResult {
+        if (!Settings.System.canWrite(context)) {
+            return handleSetBrightness(50) // Opens Modify System Settings prompt cleanly
+        }
+        return try {
+            val current = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            val delta = 51 // ~20%
+            val target = when (direction.lowercase(Locale.ROOT)) {
+                "up" -> (current + delta).coerceAtMost(255)
+                "down" -> (current - delta).coerceAtLeast(10)
+                else -> current
+            }
+            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, target)
+            val percent = (target * 100) / 255
+            ToolExecutionResult(ToolResultStatus.SUCCESS, "Screen brightness set to $percent%.")
+        } catch (_: Exception) {
+            ToolExecutionResult(ToolResultStatus.PERMANENT_ERROR, "Could not adjust screen brightness.")
+        }
+    }
+
+    private fun handleTakePhoto(frontCamera: Boolean): ToolExecutionResult {
+        return try {
+            val intent = Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (frontCamera) {
+                    putExtra("android.intent.extras.CAMERA_FACING", android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT)
+                    putExtra("android.intent.extras.LENS_FACING_FRONT", 1)
+                    putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
+                } else {
+                    putExtra("android.intent.extras.CAMERA_FACING", android.hardware.Camera.CameraInfo.CAMERA_FACING_BACK)
+                    putExtra("android.intent.extra.USE_FRONT_CAMERA", false)
+                }
+            }
+            context.startActivity(intent)
+            ToolExecutionResult(
+                status = ToolResultStatus.SUCCESS,
+                message = if (frontCamera) "Opened the selfie camera." else "Opened the camera to take a photo."
+            )
+        } catch (_: Exception) {
+            handleOpenApp("Camera")
+        }
     }
 
     private fun handleOpenSettings(type: String): ToolExecutionResult {

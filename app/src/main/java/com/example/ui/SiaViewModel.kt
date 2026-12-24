@@ -222,13 +222,15 @@ class SiaViewModel(application: Application) : AndroidViewModel(application) {
                 _visualState.value = AssistantVisualState.EXECUTING
                 val fastResult = actionExecutor.executeTool(fastCall.toolName, fastCall.toolParams)
                 if (fastResult.status == ToolResultStatus.SUCCESS || fastResult.status == ToolResultStatus.USER_CONFIRMATION_REQUIRED) {
-                    val isHindi = isHindiOrHinglish(userInput) ||
-                        preferences.getLanguagePreference().contains("Hindi") ||
-                        preferences.getLanguagePreference().contains("Hinglish")
                     val reply = if (fastResult.status == ToolResultStatus.SUCCESS) {
-                        synthesizeSuccessConfirmation(listOf(fastCall to fastResult), isHindi)
+                        synthesizeSuccessConfirmation(listOf(fastCall to fastResult), isHindiHinglish = false)
                     } else {
-                        synthesizeFailureConfirmation(listOf(fastCall to fastResult), isHindi)
+                        when (fastCall.toolName) {
+                            "toggle_wifi" -> "Opened Wi-Fi settings so you can toggle it."
+                            "toggle_bluetooth" -> "Opened Bluetooth settings so you can toggle it."
+                            "toggle_mobile_data" -> "Opened mobile data settings so you can toggle it."
+                            else -> fastResult.message.ifBlank { synthesizeFailureConfirmation(listOf(fastCall to fastResult), isHindiHinglish = false) }
+                        }
                     }
                     val badge = formatHumanReadableActionBadge(fastCall, fastResult)
                     _lastAssistantReply.value = reply
@@ -580,6 +582,10 @@ class SiaViewModel(application: Application) : AndroidViewModel(application) {
                     "open_app" -> "$requestedName launch karne ki request bhej di"
                     "close_app" -> "home screen par aa gayi"
                     "open_camera" -> "camera khol diya"
+                    "take_photo" -> "camera khol diya photo ke liye"
+                    "take_selfie" -> "selfie camera khol diya"
+                    "adjust_brightness" -> result.message.ifBlank { "brightness adjust kar di" }
+                    "adjust_volume" -> result.message.ifBlank { "volume adjust kar diya" }
                     "vibrate" -> "phone vibrate kar diya"
                     "call" -> "$calledName ko call laga di"
                     "play_music" -> actualTrack?.let { "\"$it\" play kar diya" }
@@ -605,10 +611,14 @@ class SiaViewModel(application: Application) : AndroidViewModel(application) {
                 when (call.toolName) {
                     "toggle_torch" -> if (call.toolParams["state"] == "off") "turned off the flashlight" else "turned on the flashlight"
                     "set_brightness" -> "set brightness to $level percent"
+                    "adjust_brightness" -> result.message.ifBlank { "adjusted brightness" }.removeSuffix(".")
                     "set_volume" -> "set volume to $level percent"
-                    "open_app" -> "sent a launch request for $requestedName"
+                    "adjust_volume" -> result.message.ifBlank { "adjusted volume" }.removeSuffix(".")
+                    "open_app" -> "opened $requestedName"
                     "close_app" -> "returned to the home screen"
                     "open_camera" -> "opened the camera"
+                    "take_photo" -> "opened the camera for a photo"
+                    "take_selfie" -> "opened the selfie camera"
                     "vibrate" -> "vibrated the phone"
                     "call" -> "started a call to $calledName"
                     "play_music" -> actualTrack?.let { "played $it" }

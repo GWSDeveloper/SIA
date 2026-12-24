@@ -582,9 +582,13 @@ class SiaFloatingService : Service() {
 
         val summaries = results.map { (tool, status, detail) ->
             when {
-                status == ToolResultStatus.USER_CONFIRMATION_REQUIRED ->
-                    if (tool == "send_sms") "Message ready hai; bhejne se pehle tujhe Send dabana hoga."
-                    else "Is action ke liye teri confirmation chahiye."
+                status == ToolResultStatus.USER_CONFIRMATION_REQUIRED -> when (tool) {
+                    "send_sms" -> "Message ready hai; bhejne se pehle tujhe Send dabana hoga."
+                    "toggle_wifi" -> "Opened Wi-Fi settings."
+                    "toggle_bluetooth" -> "Opened Bluetooth settings."
+                    "toggle_mobile_data" -> "Opened mobile data settings."
+                    else -> "This action needs your confirmation."
+                }
                 status == ToolResultStatus.PERMISSION_REQUIRED -> "Is action ke liye permission chahiye."
                 status == ToolResultStatus.SUCCESS -> when (tool) {
                     "play_music", "play" -> "Gaana chala diya."
@@ -593,11 +597,13 @@ class SiaFloatingService : Service() {
                     "next" -> "Agla track chala diya."
                     "previous" -> "Pichhla track chala diya."
                     "open_app" -> detail.ifBlank { "App khol diya." }
-                    "open_camera" -> "Camera khol diya."
-                    "close_app" -> "Home screen par aa gayi."
-                    "toggle_torch" -> if (detail.contains("off", ignoreCase = true)) "Torch band kar di." else "Torch on kar di."
-                    "set_volume" -> "Volume set kar diya."
-                    "set_brightness" -> "Brightness set kar di."
+                    "open_camera" -> "Opened the camera."
+                    "take_photo" -> "Opened the camera for a photo."
+                    "take_selfie" -> "Opened the selfie camera."
+                    "close_app" -> "Returned to the home screen."
+                    "toggle_torch" -> if (detail.contains("off", ignoreCase = true)) "Flashlight turned off." else "Flashlight turned on."
+                    "set_volume", "adjust_volume" -> detail.ifBlank { "Volume updated." }
+                    "set_brightness", "adjust_brightness" -> detail.ifBlank { "Brightness updated." }
                     "web_search", "web_agent" -> "Search khol diya."
                     else -> "${tool.replace("_", " ")} ka result mila, lekin final outcome verify nahi hua: ${detail.take(140)}"
                 }
