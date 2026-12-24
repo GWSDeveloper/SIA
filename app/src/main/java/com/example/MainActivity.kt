@@ -154,20 +154,25 @@ fun MainAppScaffold(
         contentWindowInsets = WindowInsets.systemBars,
         bottomBar = {
             Box(
-                modifier = Modifier.fillMaxWidth().background(Color.Transparent).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Transparent)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(SiaSurfaceDark.copy(alpha = 0.98f))
-                        .border(1.dp, SiaBorder, RoundedCornerShape(30.dp))
-                        .padding(7.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(SiaSurfaceDark.copy(alpha = 0.94f))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(28.dp))
+                        .padding(5.dp)
                         .testTag("main_bottom_nav_bar"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FloatingNavItem("Workspace", { Icon(Icons.Default.Folder, contentDescription = "Workspace", modifier = Modifier.size(21.dp)) }, currentTab == MainScreenTab.WORKSPACE, { viewModel.setTab(MainScreenTab.WORKSPACE) }, Modifier.weight(1f).testTag("nav_tab_workspace"))
-                    FloatingNavItem("SIA", { Icon(Icons.Default.AutoAwesome, contentDescription = "AI Agent", modifier = Modifier.size(22.dp)) }, currentTab == MainScreenTab.AI_AGENT, { viewModel.setTab(MainScreenTab.AI_AGENT) }, Modifier.weight(1f).testTag("nav_tab_ai_agent"))
-                    FloatingNavItem("Settings", { Icon(Icons.Default.Settings, contentDescription = "Settings", modifier = Modifier.size(21.dp)) }, currentTab == MainScreenTab.SETTINGS, { viewModel.setTab(MainScreenTab.SETTINGS) }, Modifier.weight(1f).testTag("nav_tab_settings"))
+                    FloatingNavItem("Workspace", { Icon(Icons.Default.Folder, contentDescription = "Workspace", modifier = Modifier.size(20.dp)) }, currentTab == MainScreenTab.WORKSPACE, { viewModel.setTab(MainScreenTab.WORKSPACE) }, Modifier.weight(1f).testTag("nav_tab_workspace"))
+                    FloatingNavItem("SIA", { Icon(Icons.Default.AutoAwesome, contentDescription = "AI Agent", modifier = Modifier.size(21.dp)) }, currentTab == MainScreenTab.AI_AGENT, { viewModel.setTab(MainScreenTab.AI_AGENT) }, Modifier.weight(1f).testTag("nav_tab_ai_agent"))
+                    FloatingNavItem("Settings", { Icon(Icons.Default.Settings, contentDescription = "Settings", modifier = Modifier.size(20.dp)) }, currentTab == MainScreenTab.SETTINGS, { viewModel.setTab(MainScreenTab.SETTINGS) }, Modifier.weight(1f).testTag("nav_tab_settings"))
                 }
             }
         },
@@ -198,16 +203,22 @@ private fun FloatingNavItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val foreground = if (selected) SiaTextPrimary else SiaTextMuted
+    val foreground = if (selected) SiaCyan else SiaTextMuted
     Column(
-        modifier = modifier.clip(RoundedCornerShape(24.dp))
-            .background(if (selected) SiaCyan.copy(alpha = 0.17f) else Color.Transparent)
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (selected) SiaCyan.copy(alpha = 0.14f) else Color.Transparent)
+            .border(
+                width = 1.dp,
+                color = if (selected) SiaCyan.copy(alpha = 0.28f) else Color.Transparent,
+                shape = RoundedCornerShape(22.dp)
+            )
             .clickable(onClick = onClick)
-            .padding(vertical = 9.dp, horizontal = 5.dp),
+            .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(3.dp)
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp)
     ) {
         CompositionLocalProvider(LocalContentColor provides foreground) { icon() }
-        Text(label, color = if (selected) SiaCyan else SiaTextMuted, fontSize = 11.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+        Text(label, color = if (selected) SiaTextPrimary else SiaTextMuted, fontSize = 11.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
     }
 }

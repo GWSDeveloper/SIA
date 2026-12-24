@@ -208,10 +208,53 @@ class SiaViewModel(application: Application) : AndroidViewModel(application) {
                     timestamp = System.currentTimeMillis()
                 )
             )
-            memoryManager.persistJsonSnapshot()
+            // Persist snapshot off the critical path so it never delays torch/LLM response.
+            launch(kotlinx.coroutines.Dispatchers.IO) {
+                memoryManager.persistJsonSnapshot()
+            }
 
-            // Use the unified LLM planner for every turn; local phrase parsing must not
-            // consume a compound request or bypass web research and conversational intent.
+            // 2. Instant local fast-path for unambiguous single-intent device actions
+            // (torch on/off, volume, brightness, playback controls, camera, home, exact app launch).
+            val fastCall = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.example.tools.FastCommandRouter.tryRoute(getApplication(), userInput)
+            }
+            if (fastCall != null) {
+                _visualState.value = AssistantVisualState.EXECUTING
+                val fastResult = actionExecutor.executeTool(fastCall.toolName, fastCall.toolParams)
+                if (fastResult.status == ToolResultStatus.SUCCESS || fastResult.status == ToolResultStatus.USER_CONFIRMATION_REQUIRED) {
+                    val isHindi = isHindiOrHinglish(userInput) ||
+                        preferences.getLanguagePreference().contains("Hindi") ||
+                        preferences.getLanguagePreference().contains("Hinglish")
+                    val reply = if (fastResult.status == ToolResultStatus.SUCCESS) {
+                        synthesizeSuccessConfirmation(listOf(fastCall to fastResult), isHindi)
+                    } else {
+                        synthesizeFailureConfirmation(listOf(fastCall to fastResult), isHindi)
+                    }
+                    val badge = formatHumanReadableActionBadge(fastCall, fastResult)
+                    _lastAssistantReply.value = reply
+                    _statusText.value = reply
+                    dao.insertMessage(
+                        ConversationEntity(
+                            sender = "assistant",
+                            text = reply,
+                            timestamp = System.currentTimeMillis(),
+                            toolName = fastCall.toolName,
+                            toolInput = "${fastCall.toolName}:${fastCall.toolParams}",
+                            toolStatus = fastResult.status.name,
+                            toolResult = badge,
+                            isSpoken = isFromVoice
+                        )
+                    )
+                    _visualState.value = AssistantVisualState.IDLE
+                    if (preferences.isAutoSpeakEnabled()) {
+                        speechManager.speak(reply)
+                    }
+                    return@launch
+                }
+                // If local fast-path fails (e.g., missing permission / camera error),
+                // fall through cleanly to honest failure/LLM explanation.
+            }
+
             // 3. Construct AI prompt context for selected LLM provider
             val assistantName = preferences.getAssistantName()
             val permanentMemory = memoryManager.getPermanentMemoryText()
@@ -221,17 +264,15 @@ class SiaViewModel(application: Application) : AndroidViewModel(application) {
 
             // The current user message was inserted into Room above. Exclude that same
             // trailing entry from history so providers receive it only as currentUserMessage.
-            val recentHistory = dao.getRecentMessages(11).reversed()
+            val recentHistory = dao.getRecentMessages(9).reversed()
                 .dropLastWhile { it.sender == "user" && it.text == userInput }
-                .takeLast(10)
+                .takeLast(8)
                 .map {
                     PromptMessage(
                         role = if (it.sender == "user") "user" else "assistant",
                         content = it.text
                     )
                 }
-
-
 
             val promptContext = PromptContext(
                 systemPrompt = systemPrompt,
@@ -497,7 +538,7 @@ class SiaViewModel(application: Application) : AndroidViewModel(application) {
         _statusText.value = "Ready"
         _lastAssistantReply.value = reply
 
-        viewModelScope.launch {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             dao.insertMessage(
                 ConversationEntity(
                     sender = "assistant",

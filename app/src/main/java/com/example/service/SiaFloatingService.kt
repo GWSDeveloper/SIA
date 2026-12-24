@@ -85,6 +85,11 @@ class SiaFloatingService : Service() {
                 updateOrbVisualState(state)
             }
         }
+        serviceScope.launch {
+            speechManager?.rmsAudioLevel?.collect { level ->
+                orbImageView?.setAudioLevel(level)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -309,7 +314,7 @@ class SiaFloatingService : Service() {
                 WindowManager.LayoutParams.TYPE_PHONE
             }
 
-            // Compact floating glass dock; it never dims or blocks the whole screen.
+            // Compact OLED obsidian glass dock; never dims or blocks the whole screen.
             val density = resources.displayMetrics.density
             val orbSize = (58 * density).toInt()
             val root = LinearLayout(this).apply {
@@ -319,10 +324,10 @@ class SiaFloatingService : Service() {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = 42 * density
-                    setColor(Color.parseColor("#F0182935"))
-                    setStroke((1 * density).toInt(), Color.parseColor("#6677DCCB"))
+                    setColor(Color.parseColor("#EB0A0E17"))
+                    setStroke((1 * density).toInt(), Color.parseColor("#333FE8FF"))
                 }
-                elevation = 12 * density
+                elevation = 14 * density
             }
 
             val orb = FloatingEnergyOrbView(this).apply {
@@ -447,16 +452,51 @@ class SiaFloatingService : Service() {
             dao.insertMessage(
                 ConversationEntity(sender = "user", text = command, timestamp = System.currentTimeMillis())
             )
-            val recentHistory = dao.getRecentMessages(11).reversed()
+
+            // Instant local fast-path for unambiguous single-intent device actions.
+            val fastCall = com.example.tools.FastCommandRouter.tryRoute(this@SiaFloatingService, command)
+            if (fastCall != null) {
+                val fastResult = executor.executeTool(fastCall.toolName, fastCall.toolParams)
+                if (fastResult.status == ToolResultStatus.SUCCESS || fastResult.status == ToolResultStatus.USER_CONFIRMATION_REQUIRED) {
+                    val spoken = buildConciseSpokenResult(
+                        listOf(Triple(fastCall.toolName, fastResult.status, fastResult.message)),
+                        roundLimitReached = false,
+                        followUpFailed = false,
+                        fallbackText = ""
+                    )
+                    dao.insertMessage(
+                        ConversationEntity(
+                            sender = "assistant",
+                            text = spoken,
+                            timestamp = System.currentTimeMillis(),
+                            toolName = fastCall.toolName,
+                            toolStatus = fastResult.status.name,
+                            toolResult = "${fastCall.toolName}: ${fastResult.message}",
+                            isSpoken = true
+                        )
+                    )
+                    launch(Dispatchers.Main) {
+                        statusTextView?.text = spoken
+                        speechManager?.speak(spoken)
+                        updateOrbVisualState(AssistantVisualState.SPEAKING)
+                    }
+                    return@launch
+                }
+            }
+
+            val recentHistory = dao.getRecentMessages(9).reversed()
                 .dropLastWhile { it.sender == "user" && it.text == command }
-                .takeLast(10)
+                .takeLast(8)
                 .map {
                     PromptMessage(
                         role = if (it.sender == "user") "user" else "assistant",
                         content = it.text
                     )
                 }
-            val systemPrompt = com.example.provider.SiaSystemPrompt.build(preferences.getAssistantName())
+            val systemPrompt = com.example.provider.SiaSystemPrompt.build(
+                preferences.getAssistantName(),
+                preferences.getUserName()
+            )
 
             val initialContext = PromptContext(
                 systemPrompt = systemPrompt,
@@ -552,10 +592,12 @@ class SiaFloatingService : Service() {
                     "stop" -> "Music band kar diya."
                     "next" -> "Agla track chala diya."
                     "previous" -> "Pichhla track chala diya."
-                    "open_app" -> "App kholne ki request bhej di."
-                    "toggle_torch" -> "Flashlight ka command execute ho gaya."
-                    "set_volume" -> "Volume change kar diya."
-                    "set_brightness" -> "Brightness change kar di."
+                    "open_app" -> detail.ifBlank { "App khol diya." }
+                    "open_camera" -> "Camera khol diya."
+                    "close_app" -> "Home screen par aa gayi."
+                    "toggle_torch" -> if (detail.contains("off", ignoreCase = true)) "Torch band kar di." else "Torch on kar di."
+                    "set_volume" -> "Volume set kar diya."
+                    "set_brightness" -> "Brightness set kar di."
                     "web_search", "web_agent" -> "Search khol diya."
                     else -> "${tool.replace("_", " ")} ka result mila, lekin final outcome verify nahi hua: ${detail.take(140)}"
                 }

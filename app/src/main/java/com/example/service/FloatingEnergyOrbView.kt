@@ -3,180 +3,227 @@ package com.example.service
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.view.View
 import com.example.speech.AssistantVisualState
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.sin
 
-/** Native Canvas Nexus orb shared by the floating bubble and immersive voice overlay. */
+/**
+ * Lightweight native Canvas OLED aurora orb shared by the floating dock and immersive voice overlay.
+ *
+ * Shaders are cached and rebuilt ONLY when size or state changes — zero heap allocations inside
+ * onDraw(), keeping low-end Android phones cool and smooth.
+ */
 class FloatingEnergyOrbView(context: Context) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val ringPaintA = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
     }
+    private val ringPaintB = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.argb(56, 255, 255, 255)
+    }
+    private val specPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(105, 255, 255, 255)
+    }
+
+    private val shaderMatrixA = Matrix()
+    private val shaderMatrixB = Matrix()
+
+    private var haloShader: RadialGradient? = null
+    private var glassShader: RadialGradient? = null
+    private var innerGlowShader: RadialGradient? = null
+    private var ringShaderA: SweepGradient? = null
+    private var ringShaderB: SweepGradient? = null
+
+    private var cachedWidth = 0
+    private var cachedHeight = 0
+    private var cachedState: AssistantVisualState? = null
+
     private var visualState = AssistantVisualState.IDLE
+    private var audioLevel = 0f
+    private var smoothAudio = 0f
     private var phase = 0f
     private val density = resources.displayMetrics.density
 
     fun setVisualState(state: AssistantVisualState) {
-        visualState = state
-        invalidate()
+        if (visualState != state) {
+            visualState = state
+            invalidate()
+        }
     }
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val cx = width / 2f
-        val cy = height / 2f
-        val unit = minOf(width, height).toFloat()
-        if (unit <= 0f) return
+    fun setAudioLevel(level: Float) {
+        audioLevel = level.coerceIn(0f, 1f)
+    }
 
+    private fun paletteFor(state: AssistantVisualState): Triple<Int, Int, Int> = when (state) {
+        AssistantVisualState.PREPARING -> Triple(Color.rgb(255, 216, 166), Color.rgb(255, 169, 77), Color.rgb(156, 122, 255))
+        AssistantVisualState.ERROR -> Triple(Color.rgb(255, 178, 194), Color.rgb(255, 75, 110), Color.rgb(139, 32, 70))
+        AssistantVisualState.PAUSED -> Triple(Color.rgb(200, 216, 245), Color.rgb(107, 141, 214), Color.rgb(40, 61, 112))
+        AssistantVisualState.LISTENING -> Triple(Color.rgb(214, 252, 255), Color.rgb(44, 230, 255), Color.rgb(62, 123, 255))
+        AssistantVisualState.THINKING -> Triple(Color.rgb(237, 224, 255), Color.rgb(162, 107, 255), Color.rgb(71, 109, 255))
+        AssistantVisualState.EXECUTING -> Triple(Color.rgb(255, 229, 184), Color.rgb(255, 184, 77), Color.rgb(162, 107, 255))
+        AssistantVisualState.SPEAKING -> Triple(Color.rgb(224, 250, 255), Color.rgb(63, 232, 255), Color.rgb(255, 108, 168))
+        AssistantVisualState.IDLE -> Triple(Color.rgb(214, 243, 255), Color.rgb(57, 200, 255), Color.rgb(123, 97, 255))
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+
+    private fun ensureShaders(w: Int, h: Int) {
+        if (w == cachedWidth && h == cachedHeight && cachedState == visualState && glassShader != null) {
+            return
+        }
+        cachedWidth = w
+        cachedHeight = h
+        cachedState = visualState
+
+        val cx = w / 2f
+        val cy = h / 2f
+        val unit = minOf(w, h).toFloat()
+        val coreR = unit * 0.31f
+        val (bright, mid, accent) = paletteFor(visualState)
         val active = visualState == AssistantVisualState.LISTENING ||
             visualState == AssistantVisualState.THINKING ||
             visualState == AssistantVisualState.EXECUTING ||
             visualState == AssistantVisualState.SPEAKING
-        val speaking = visualState == AssistantVisualState.SPEAKING
-        val thinking = visualState == AssistantVisualState.THINKING
-        val executing = visualState == AssistantVisualState.EXECUTING
-        val error = visualState == AssistantVisualState.ERROR
-        val core = when {
-            error -> Color.rgb(255, 61, 94)
-            executing || visualState == AssistantVisualState.PREPARING -> Color.rgb(255, 174, 76)
-            speaking -> Color.rgb(65, 220, 255)
-            thinking -> Color.rgb(157, 88, 255)
-            visualState == AssistantVisualState.LISTENING -> Color.rgb(32, 224, 255)
-            else -> Color.rgb(68, 153, 255)
-        }
-        val cyan = Color.rgb(42, 225, 255)
-        val blue = Color.rgb(38, 112, 255)
-        val violet = Color.rgb(161, 73, 255)
-        val radius = unit * 0.31f
-        val pulse = if (active) 1f + sin(phase * if (speaking) 2.8f else 1.55f) * 0.035f else 1f
-        val r = radius * pulse
 
-        // Restrained aura; opaque dock behind the view keeps the ring crisp on any screen.
-        paint.style = Paint.Style.FILL
-        paint.shader = RadialGradient(
+        haloShader = RadialGradient(
             cx, cy, unit * 0.49f,
-            intArrayOf(Color.argb(if (active) 76 else 44, Color.red(core), Color.green(core), Color.blue(core)),
-                Color.argb(25, 35, 72, 180), Color.TRANSPARENT),
-            floatArrayOf(0f, 0.58f, 1f), Shader.TileMode.CLAMP
+            intArrayOf(
+                withAlpha(mid, if (active) 92 else 46),
+                withAlpha(accent, if (active) 40 else 18),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.56f, 1f),
+            Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy, unit * 0.49f, paint)
-        paint.shader = null
 
-        // Dark glass core gives the Nexus ring its clear open-centre silhouette.
-        paint.shader = RadialGradient(
-            cx - r * 0.25f, cy - r * 0.32f, r * 1.42f,
-            intArrayOf(Color.rgb(13, 32, 67), Color.rgb(5, 12, 29), Color.rgb(2, 6, 17)),
-            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+        glassShader = RadialGradient(
+            cx - coreR * 0.28f, cy - coreR * 0.32f, coreR * 1.45f,
+            intArrayOf(Color.rgb(20, 28, 48), Color.rgb(7, 10, 18), Color.rgb(3, 4, 8)),
+            floatArrayOf(0f, 0.58f, 1f),
+            Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy, r * 0.78f, paint)
-        paint.shader = null
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.1f * density
-        paint.color = Color.argb(180, 92, 180, 255)
-        canvas.drawCircle(cx, cy, r * 0.78f, paint)
 
-        // Independently rotating elliptical rings create the Nexus signature.
-        for (ring in 0..2) {
-            canvas.save()
-            val direction = if (ring == 1) -1f else 1f
-            val speed = when {
-                speaking -> 1.45f
-                thinking -> 1.7f
-                visualState == AssistantVisualState.LISTENING -> 1.05f
-                executing -> 0.82f
-                else -> 0.42f
-            }
-            canvas.rotate(phase * speed * direction + ring * 57f, cx, cy)
-            val rx = r * (0.78f + ring * 0.105f)
-            val ry = r * (0.40f + ring * 0.065f)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = (if (ring == 0) 5.0f else if (ring == 1) 3.1f else 1.7f) * density
-            paint.shader = null
-            paint.color = if (ring == 1) violet else if (ring == 2) blue else cyan
-            paint.alpha = if (active) 220 else 180
-            canvas.drawOval(cx - rx, cy - ry, cx + rx, cy + ry, paint)
-            paint.strokeWidth = (if (ring == 0) 1.5f else 0.8f) * density
-            paint.color = Color.WHITE
-            paint.alpha = if (active) 150 else 92
-            canvas.drawArc(cx - rx, cy - ry, cx + rx, cy + ry,
-                (phase * 62f + ring * 100f) % 360f, 42f, false, paint)
-            paint.alpha = 255
-            canvas.restore()
-        }
+        innerGlowShader = RadialGradient(
+            cx, cy + coreR * 0.08f, coreR * 0.78f,
+            intArrayOf(
+                withAlpha(bright, if (active) 168 else 112),
+                withAlpha(mid, if (active) 108 else 62),
+                withAlpha(accent, 42),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.40f, 0.74f, 1f),
+            Shader.TileMode.CLAMP
+        )
 
-        // Woven luminous trails, with small differences in phase and direction.
-        for (layer in 0..1) {
-            val path = Path()
-            val steps = 84
-            for (i in 0..steps) {
-                val angle = (i.toFloat() / steps) * (2f * PI).toFloat()
-                val wave = sin(angle * 2f + phase * (if (thinking) 1.7f else 0.8f) + layer * 2.1f).toFloat()
-                val wave2 = cos(angle * 3f - phase * 0.7f + layer).toFloat()
-                val rr = r * (0.84f + wave * 0.075f + wave2 * 0.035f + layer * 0.035f)
-                val x = cx + cos(angle).toFloat() * rr
-                val y = cy + sin(angle).toFloat() * rr * 0.88f
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            path.close()
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = (if (layer == 0) 2.5f else 1.5f) * density
-            paint.color = if (layer == 0) cyan else violet
-            paint.alpha = if (active) 190 else 130
-            canvas.drawPath(path, paint)
-            paint.color = Color.WHITE
-            paint.strokeWidth = 0.7f * density
-            paint.alpha = if (active) 120 else 70
-            canvas.drawPath(path, paint)
-            paint.alpha = 255
-        }
+        ringShaderA = SweepGradient(
+            cx, cy,
+            intArrayOf(
+                withAlpha(bright, 240),
+                withAlpha(mid, 215),
+                Color.TRANSPARENT,
+                withAlpha(accent, 230),
+                withAlpha(mid, 140),
+                Color.TRANSPARENT,
+                withAlpha(bright, 240)
+            ),
+            null
+        )
 
-        // Four moving particles and a crisp glint provide life without heavy bloom.
-        val speed = when {
-            speaking -> 1.85f
-            thinking -> 1.55f
-            visualState == AssistantVisualState.LISTENING -> 1.25f
-            executing -> 0.95f
-            else -> 0.43f
-        }
-        for (i in 0..3) {
-            val angle = phase * speed + i * (PI.toFloat() / 2f)
-            val orbit = r * (1.02f + 0.06f * sin(phase + i.toFloat()).toFloat())
-            val x = cx + cos(angle).toFloat() * orbit
-            val y = cy + sin(angle * 0.92f).toFloat() * orbit * 0.58f
-            val size = unit * if (i == 0) 0.024f else 0.014f
-            paint.style = Paint.Style.FILL
-            paint.shader = RadialGradient(
-                x, y, size * 3.1f,
-                intArrayOf(Color.argb(175, Color.red(core), Color.green(core), Color.blue(core)), Color.TRANSPARENT),
-                null, Shader.TileMode.CLAMP
-            )
-            canvas.drawCircle(x, y, size * 3.1f, paint)
-            paint.shader = null
-            paint.color = if (i == 0) Color.WHITE else core
-            canvas.drawCircle(x, y, size, paint)
-        }
-        val glintAngle = phase * speed * 0.7f
-        paint.color = Color.WHITE
-        paint.alpha = if (active) 235 else 180
-        canvas.drawCircle(cx + cos(glintAngle).toFloat() * r * 0.92f,
-            cy + sin(glintAngle).toFloat() * r * 0.50f, unit * 0.018f, paint)
-        paint.alpha = 255
+        ringShaderB = SweepGradient(
+            cx, cy,
+            intArrayOf(
+                Color.TRANSPARENT,
+                withAlpha(accent, 180),
+                withAlpha(bright, 215),
+                Color.TRANSPARENT,
+                withAlpha(mid, 180),
+                Color.TRANSPARENT
+            ),
+            null
+        )
+    }
 
-        phase += when {
-            error -> 0.07f
-            speaking -> 0.052f
-            thinking -> 0.045f
-            visualState == AssistantVisualState.LISTENING -> 0.036f
-            executing -> 0.029f
-            else -> 0.014f
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width
+        val h = height
+        val unit = minOf(w, h).toFloat()
+        if (unit <= 0f) return
+
+        ensureShaders(w, h)
+
+        val cx = w / 2f
+        val cy = h / 2f
+        val active = visualState == AssistantVisualState.LISTENING ||
+            visualState == AssistantVisualState.THINKING ||
+            visualState == AssistantVisualState.EXECUTING ||
+            visualState == AssistantVisualState.SPEAKING
+
+        smoothAudio += (audioLevel - smoothAudio) * 0.25f
+        val breathe = 1f + sin(phase * if (visualState == AssistantVisualState.SPEAKING) 2.4f else 1.25f) *
+            if (active) 0.032f else 0.015f
+        val scale = breathe + if (visualState == AssistantVisualState.LISTENING || visualState == AssistantVisualState.SPEAKING) {
+            smoothAudio * 0.08f
+        } else 0f
+
+        val coreR = unit * 0.305f * scale
+
+        // 1. Soft ambient glow
+        fillPaint.shader = haloShader
+        canvas.drawCircle(cx, cy, unit * 0.49f * scale.coerceAtMost(1.03f), fillPaint)
+
+        // 2. Primary rotating aurora ring
+        shaderMatrixA.setRotate(phase * if (active) 62f else 22f, cx, cy)
+        ringShaderA?.setLocalMatrix(shaderMatrixA)
+        ringPaintA.shader = ringShaderA
+        ringPaintA.strokeWidth = unit * if (active) 0.056f else 0.042f
+        canvas.drawCircle(cx, cy, unit * 0.34f * scale, ringPaintA)
+
+        // 3. Secondary counter-rotating ring
+        shaderMatrixB.setRotate(-phase * if (active) 44f else 16f, cx, cy)
+        ringShaderB?.setLocalMatrix(shaderMatrixB)
+        ringPaintB.shader = ringShaderB
+        ringPaintB.strokeWidth = unit * 0.020f
+        canvas.drawCircle(cx, cy, unit * 0.382f * scale, ringPaintB)
+
+        // 4. Obsidian glass core
+        fillPaint.shader = glassShader
+        canvas.drawCircle(cx, cy, coreR, fillPaint)
+
+        // 5. Inner plasma bloom
+        fillPaint.shader = innerGlowShader
+        canvas.drawCircle(cx, cy + coreR * 0.08f, coreR * (0.72f + smoothAudio * 0.20f), fillPaint)
+        fillPaint.shader = null
+
+        // 6. Specular glass rim & top highlight
+        rimPaint.strokeWidth = 1f * density
+        canvas.drawCircle(cx, cy, coreR, rimPaint)
+        canvas.drawCircle(cx - coreR * 0.34f, cy - coreR * 0.38f, coreR * 0.10f, specPaint)
+
+        phase += when (visualState) {
+            AssistantVisualState.SPEAKING -> 0.068f
+            AssistantVisualState.THINKING -> 0.075f
+            AssistantVisualState.LISTENING -> 0.050f
+            AssistantVisualState.EXECUTING -> 0.058f
+            AssistantVisualState.ERROR -> 0.065f
+            else -> 0.018f
         }
-        postInvalidateDelayed(32L)
+        // Throttle idle redraws to ~24fps to save battery on low-end devices.
+        postInvalidateDelayed(if (active) 25L else 42L)
     }
 }

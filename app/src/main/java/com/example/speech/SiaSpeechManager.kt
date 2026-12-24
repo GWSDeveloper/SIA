@@ -119,6 +119,9 @@ class SiaSpeechManager(
 
     init {
         resetSpeechRecognizer()
+        managerScope.launch(Dispatchers.IO) {
+            InstalledAppsHelper.getCachedOrLoadLabels(context)
+        }
     }
 
     fun startSession() {
@@ -438,15 +441,20 @@ class SiaSpeechManager(
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
 
+            // Faster end-of-speech detection so short commands ("torch on") react briskly.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+
             // Dynamic language switching & detection where supported
             try {
                 putExtra("android.speech.extra.ENABLE_LANGUAGE_SWITCH", true)
                 putExtra("android.speech.extra.ENABLE_LANGUAGE_DETECTION", true)
             } catch (_: Exception) {}
 
-            // Dynamic biasing strings for installed app names
+            // Use pre-warmed cached labels so startListening() never blocks the main thread.
             try {
-                val appLabels = InstalledAppsHelper.getInstalledAppLabels(context)
+                val appLabels = InstalledAppsHelper.peekCachedLabels()
                 if (appLabels.isNotEmpty()) {
                     putExtra("android.speech.extra.BIASING_STRINGS", appLabels.toTypedArray())
                 }
@@ -454,10 +462,15 @@ class SiaSpeechManager(
         }
 
         try {
-            resetSpeechRecognizer()
+            if (speechRecognizer == null) {
+                resetSpeechRecognizer()
+            } else {
+                try { speechRecognizer?.cancel() } catch (_: Exception) {}
+            }
             speechRecognizer?.startListening(intent)
         } catch (e: Exception) {
             isCurrentlyListening = false
+            resetSpeechRecognizer()
             _visualState.value = AssistantVisualState.IDLE
             onRecognitionError("Failed to start voice listener: ${e.message}")
         }

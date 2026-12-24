@@ -67,6 +67,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +76,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,6 +85,7 @@ import com.example.speech.AssistantVisualState
 import com.example.ui.AgentMode
 import com.example.ui.SiaViewModel
 import com.example.ui.components.AnimatedOrb
+import com.example.ui.components.VoiceWaveformBar
 import com.example.ui.theme.SiaAmber
 import com.example.ui.theme.SiaBgDark
 import com.example.ui.theme.SiaBorder
@@ -116,19 +120,40 @@ fun AiAgentScreen(
     val assistantName = viewModel.preferences.getAssistantName()
     var showInstallDialog by remember { mutableStateOf(false) }
 
+    val ambientColor = when (visualState) {
+        AssistantVisualState.LISTENING -> SiaCyan.copy(alpha = 0.14f)
+        AssistantVisualState.SPEAKING -> SiaPink.copy(alpha = 0.13f)
+        AssistantVisualState.THINKING -> SiaViolet.copy(alpha = 0.15f)
+        AssistantVisualState.EXECUTING, AssistantVisualState.PREPARING -> SiaAmber.copy(alpha = 0.12f)
+        AssistantVisualState.ERROR -> SiaRed.copy(alpha = 0.12f)
+        else -> SiaCyan.copy(alpha = 0.08f)
+    }
+    val screenBackdrop = remember(ambientColor) {
+        Brush.verticalGradient(
+            0f to ambientColor,
+            0.38f to SiaBgDark,
+            1f to SiaBgDark
+        )
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(SiaBgDark)
+            .background(screenBackdrop)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(22.dp)).background(SiaSurfaceDark)
-                .border(1.dp, SiaBorder.copy(alpha = 0.85f), RoundedCornerShape(22.dp)).padding(5.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(SiaSurfaceDark.copy(alpha = 0.88f))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
+                .padding(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ModeSegment("Assistant", { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp)) }, agentMode == AgentMode.ANIMATION, { viewModel.setAgentMode(AgentMode.ANIMATION) }, Modifier.weight(1f).testTag("tab_animation_mode"))
-            ModeSegment("Chat", { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp)) }, agentMode == AgentMode.CHAT, { viewModel.setAgentMode(AgentMode.CHAT) }, Modifier.weight(1f).testTag("tab_chat_mode"))
+            ModeSegment("Assistant", { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp)) }, agentMode == AgentMode.ANIMATION, { viewModel.setAgentMode(AgentMode.ANIMATION) }, Modifier.weight(1f).testTag("tab_animation_mode"))
+            ModeSegment("Chat", { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp)) }, agentMode == AgentMode.CHAT, { viewModel.setAgentMode(AgentMode.CHAT) }, Modifier.weight(1f).testTag("tab_chat_mode"))
         }
 
         // Mode Content
@@ -302,7 +327,7 @@ fun AnimationModeContent(
             }
         }
 
-        // Center Animated Orb with live audio reactivity
+        // Center Animated Orb with live audio reactivity & lightweight waveform
         Box(
             modifier = Modifier.weight(1f),
             contentAlignment = Alignment.Center
@@ -310,33 +335,42 @@ fun AnimationModeContent(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 AnimatedOrb(
                     state = visualState,
-                    size = 224.dp,
+                    size = 238.dp,
                     audioLevel = audioLevel,
                     onClick = onOrbClick
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                VoiceWaveformBar(
+                    state = visualState,
+                    audioLevel = audioLevel
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
                     text = assistantName,
                     color = SiaTextPrimary,
                     fontSize = 30.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.3.sp
+                    letterSpacing = 0.4.sp
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
                     text = statusText,
                     color = SiaTextSecondary,
                     fontSize = 14.sp,
-                    modifier = Modifier.padding(horizontal = 24.dp)
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    maxLines = 2
                 )
             }
         }
 
-        // Clean last spoken reply card
+        // Frosted glass last spoken reply card
         AnimatedVisibility(
             visible = lastReply.isNotBlank(),
             enter = fadeIn(),
@@ -345,21 +379,22 @@ fun AnimationModeContent(
             val cleanReply = cleanUserFacingText(lastReply)
             if (cleanReply.isNotBlank()) {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = SiaCardBg),
-                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = SiaSurfaceDark.copy(alpha = 0.90f)),
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 4.dp)
-                        .border(1.dp, SiaBorder.copy(alpha = 0.52f), RoundedCornerShape(16.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
                 ) {
-                    Column(modifier = Modifier.padding(13.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                         Text(
-                            text = "$assistantName:",
+                            text = assistantName,
                             color = SiaCyan,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = cleanReply,
                             color = SiaTextPrimary,
@@ -371,34 +406,60 @@ fun AnimationModeContent(
             }
         }
 
-        Text("TRY A QUICK ACTION", color = SiaTextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 2.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        Text(
+            "QUICK ACTIONS",
+            color = SiaTextMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.4.sp,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+        ) {
             val actions = listOf(
-                Triple("Install app", "install on phone", Icons.Default.PhoneAndroid),
-                Triple("Open YouTube", "open youtube", Icons.Default.PlayArrow),
-                Triple("Flashlight", "torch on", Icons.Default.FlashOn),
-                Triple("Take a break", "remind me in 5 minutes to take a break", Icons.Default.NotificationsActive)
+                Triple("Torch On", "torch on", Icons.Default.FlashOn),
+                Triple("YouTube", "open youtube", Icons.Default.PlayArrow),
+                Triple("Volume 50%", "volume 50", Icons.AutoMirrored.Filled.VolumeUp),
+                Triple("Break Reminder", "remind me in 5 minutes to take a break", Icons.Default.NotificationsActive),
+                Triple("Install App", "install on phone", Icons.Default.PhoneAndroid)
             )
             items(actions) { (label, command, actionIcon) ->
-                Card(onClick = { onQuickCommand(command) }, colors = CardDefaults.cardColors(containerColor = SiaSurfaceDark), shape = RoundedCornerShape(18.dp), modifier = Modifier.width(142.dp).border(1.dp, SiaBorder.copy(alpha = 0.9f), RoundedCornerShape(18.dp))) {
-                    Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Box(modifier = Modifier.size(32.dp).clip(RoundedCornerShape(11.dp)).background(SiaCyan.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                            Icon(actionIcon, contentDescription = null, tint = SiaCyan, modifier = Modifier.size(18.dp))
-                        }
-                        Text(label, color = SiaTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(SiaSurfaceDark.copy(alpha = 0.90f))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+                        .clickable { onQuickCommand(command) }
+                        .padding(horizontal = 13.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(SiaCyan.copy(alpha = 0.13f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(actionIcon, contentDescription = null, tint = SiaCyan, modifier = Modifier.size(16.dp))
                     }
+                    Text(label, color = SiaTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
         }
 
         // The orb is the sole voice-entry control; keep the bottom area uncluttered.
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         val hintText = when (visualState) {
             AssistantVisualState.PREPARING -> "Preparing audio..."
-            AssistantVisualState.LISTENING -> "Listening now! Speak your command..."
+            AssistantVisualState.LISTENING -> "Listening — speak naturally"
             AssistantVisualState.THINKING -> "Thinking..."
-            AssistantVisualState.EXECUTING -> "Executing actions..."
-            AssistantVisualState.SPEAKING -> "Speaking response..."
+            AssistantVisualState.EXECUTING -> "Running action..."
+            AssistantVisualState.SPEAKING -> "Speaking..."
+            AssistantVisualState.PAUSED -> "Paused — tap orb to resume"
             else -> "Tap the orb to speak"
         }
         Text(

@@ -9,8 +9,33 @@ import java.util.Locale
  */
 object InstalledAppsHelper {
 
+    @Volatile
+    private var cachedLabels: List<String> = emptyList()
+
+    @Volatile
+    private var cacheTimestampMs: Long = 0L
+
+    private const val CACHE_TTL_MS = 60_000L
+
     /**
-     * Dynamically queries the PackageManager for all launchable application labels.
+     * Returns cached launchable app labels if fresh, otherwise refreshes from PackageManager.
+     */
+    fun getCachedOrLoadLabels(context: Context): List<String> {
+        val now = System.currentTimeMillis()
+        val existing = cachedLabels
+        if (existing.isNotEmpty() && (now - cacheTimestampMs) < CACHE_TTL_MS) {
+            return existing
+        }
+        return getInstalledAppLabels(context)
+    }
+
+    /**
+     * Returns already-cached labels immediately without doing blocking PackageManager I/O.
+     */
+    fun peekCachedLabels(): List<String> = cachedLabels
+
+    /**
+     * Dynamically queries the PackageManager for all launchable application labels and updates cache.
      */
     fun getInstalledAppLabels(context: Context): List<String> {
         return try {
@@ -19,15 +44,18 @@ object InstalledAppsHelper {
                 addCategory(Intent.CATEGORY_LAUNCHER)
             }
             val resolveInfos = pm.queryIntentActivities(mainIntent, 0)
-            resolveInfos.mapNotNull {
+            val labels = resolveInfos.mapNotNull {
                 try {
                     it.loadLabel(pm).toString().trim()
                 } catch (_: Exception) {
                     null
                 }
             }.filter { it.isNotBlank() }.distinct()
+            cachedLabels = labels
+            cacheTimestampMs = System.currentTimeMillis()
+            labels
         } catch (_: Exception) {
-            emptyList()
+            cachedLabels
         }
     }
 

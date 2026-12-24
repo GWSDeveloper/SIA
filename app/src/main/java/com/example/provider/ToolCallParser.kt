@@ -4,39 +4,46 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Parses the text-based tool protocol used by supported LLM providers.
+ * Parses the text-based tool protocol used as a fallback when a provider does not
+ * return native function/tool calls.
  *
- * Uses balanced JSON scanning rather than non-greedy brace regexes, which can truncate
- * nested params and silently drop later calls in a compound request.
+ * Uses balanced JSON scanning so nested braces inside strings are preserved,
+ * accepts common parameter aliases (params/arguments/parameters/args/input),
+ * handles flat {"tool":"...","key":"val"} shapes, and cleans trailing commas.
  */
 object ToolCallParser {
+    private val STATUS_MARKER = Regex("""(?i)\[\[SIA_STATUS:(CONTINUE|FINAL)\]\]""")
+    private val FENCED_BLOCK = Regex("""(?is)```(?:tool_calls|tools|tool_call|tool|json)?\s*(.*?)\s*```""")
+    private val TRAILING_COMMA = Regex(""",\s*([}\]])""")
+
     fun parse(rawText: String): LlmCallResult {
-        val marker = Regex("""(?i)\[\[SIA_STATUS:(CONTINUE|FINAL)\]\]""")
-        val directive = if (marker.find(rawText)?.groupValues?.getOrNull(1)?.equals("CONTINUE", true) == true) TurnDirective.CONTINUE else TurnDirective.FINAL
-        val sourceText = rawText.replace(marker, "").trim()
+        val directive = if (STATUS_MARKER.find(rawText)?.groupValues?.getOrNull(1)?.equals("CONTINUE", true) == true) {
+            TurnDirective.CONTINUE
+        } else {
+            TurnDirective.FINAL
+        }
+        val sourceText = rawText.replace(STATUS_MARKER, "").trim()
         val calls = mutableListOf<SingleToolCall>()
         val removedRanges = mutableListOf<IntRange>()
 
-        val fenced = Regex("(?s)```(?:tool_calls|tools|tool_call|tool|json)?\\s*(.*?)\\s*```")
-        for (match in fenced.findAll(sourceText)) {
+        for (match in FENCED_BLOCK.findAll(sourceText)) {
             val body = match.groupValues[1].trim()
             val parsed = parseJsonPayload(body)
-            val isToolProtocolBlock = match.value.startsWith("```tool_calls") ||
-                match.value.startsWith("```tool_call") ||
-                match.value.startsWith("```tools") ||
-                match.value.startsWith("```tool")
+            val header = match.value.substringBefore("\n").lowercase()
+            val isToolProtocolBlock = header.startsWith("```tool_calls") ||
+                header.startsWith("```tool_call") ||
+                header.startsWith("```tools") ||
+                header.startsWith("```tool")
 
             if (parsed.isNotEmpty()) calls.addAll(parsed)
 
-            // Never expose malformed or empty tool protocol to the chat UI.
-            // A model can emit an incomplete block such as ```tool_calls [ ```.
+            // Never expose malformed or empty tool protocol blocks to the chat UI.
             if (parsed.isNotEmpty() || isToolProtocolBlock) {
                 removedRanges.add(match.range)
             }
         }
 
-        // Some providers omit fences; scan balanced JSON objects/arrays and only accept
-        // objects matching our explicit {tool/name, params/arguments/input} protocol.
+        // Some providers omit fences; scan balanced JSON objects/arrays.
         var i = 0
         while (i < sourceText.length) {
             val c = sourceText[i]
@@ -72,10 +79,11 @@ object ToolCallParser {
         }.trim()
 
         val cleanReply = cleaned.replace(Regex("\\n{3,}"), "\n\n").trim()
-        val containedToolProtocol = sourceText.contains("```tool_calls") ||
-            rawText.contains("```tool_call") ||
-            rawText.contains("```tools") ||
-            rawText.contains("```tool")
+        val rawLower = rawText.lowercase()
+        val containedToolProtocol = rawLower.contains("```tool_calls") ||
+            rawLower.contains("```tool_call") ||
+            rawLower.contains("```tools") ||
+            rawLower.contains("```tool")
 
         return LlmCallResult(
             textReply = if (deduped.isEmpty() && cleanReply.isBlank() && containedToolProtocol) {
@@ -91,16 +99,17 @@ object ToolCallParser {
     private fun parseJsonPayload(payload: String): List<SingleToolCall> {
         val trimmed = payload.trim()
         if (trimmed.isEmpty()) return emptyList()
+        val sanitized = TRAILING_COMMA.replace(trimmed, "$1")
         return try {
             when {
-                trimmed.startsWith("[") -> {
-                    val array = JSONArray(trimmed)
+                sanitized.startsWith("[") -> {
+                    val array = JSONArray(sanitized)
                     (0 until array.length()).mapNotNull { index ->
                         array.optJSONObject(index)?.let(::parseSingleToolObject)
                     }
                 }
-                trimmed.startsWith("{") -> {
-                    val obj = JSONObject(trimmed)
+                sanitized.startsWith("{") -> {
+                    val obj = JSONObject(sanitized)
                     val nestedCalls = obj.optJSONArray("tool_calls")
                     if (nestedCalls != null) {
                         (0 until nestedCalls.length()).mapNotNull { index ->
@@ -145,30 +154,50 @@ object ToolCallParser {
     private fun parseSingleToolObject(obj: JSONObject): SingleToolCall? {
         val suppliedParams = obj.optJSONObject("params")
             ?: obj.optJSONObject("arguments")
+            ?: obj.optJSONObject("parameters")
+            ?: obj.optJSONObject("args")
             ?: obj.optJSONObject("input")
-        // A generic JSON object with a "name" field is not automatically a tool call.
-        // Accept the "name" alias only when an explicit argument object is present.
-        val toolName = obj.optString("tool").ifBlank {
-            if (suppliedParams != null) obj.optString("name") else ""
+
+        val explicitTool = obj.optString("tool").trim()
+        // A generic JSON object with a "name" field is NOT automatically a tool call.
+        // Accept the "name" alias only when an explicit parameter object is present.
+        val toolName = explicitTool.ifBlank {
+            if (suppliedParams != null) obj.optString("name").trim() else ""
         }
         if (toolName.isBlank()) return null
-        val params = suppliedParams ?: JSONObject()
+
         val map = mutableMapOf<String, String>()
-        val keys = params.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val value = params.opt(key)
-            map[key] = when (value) {
-                null, JSONObject.NULL -> ""
-                is JSONObject, is JSONArray -> value.toString()
-                is Number -> {
-                    val number = value.toDouble()
-                    if (number.isFinite() && number % 1.0 == 0.0) number.toLong().toString()
-                    else value.toString()
-                }
-                else -> value.toString()
+        if (suppliedParams != null) {
+            extractParams(suppliedParams, map)
+        } else if (explicitTool.isNotBlank()) {
+            // Support flat tool shape: {"tool": "toggle_torch", "state": "on"}
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (key == "tool" || key == "name" || key == "type") continue
+                val value = obj.opt(key)
+                map[key] = valueToString(value)
             }
         }
         return SingleToolCall(toolName = toolName, toolParams = map)
+    }
+
+    private fun extractParams(params: JSONObject, out: MutableMap<String, String>) {
+        val keys = params.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            out[key] = valueToString(params.opt(key))
+        }
+    }
+
+    private fun valueToString(value: Any?): String = when (value) {
+        null, JSONObject.NULL -> ""
+        is JSONObject, is JSONArray -> value.toString()
+        is Number -> {
+            val number = value.toDouble()
+            if (number.isFinite() && number % 1.0 == 0.0) number.toLong().toString()
+            else value.toString()
+        }
+        else -> value.toString()
     }
 }

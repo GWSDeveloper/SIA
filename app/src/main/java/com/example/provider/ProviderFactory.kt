@@ -20,7 +20,7 @@ object ProviderFactory {
     fun createProvider(context: Context): LlmProvider {
         val prefs = SiaPreferences.getInstance(context)
         val selected = prefs.getSelectedProvider()
-        val order = listOf(selected) + listOf(LlmProviderType.NIM, LlmProviderType.OPENROUTER, LlmProviderType.GROQ, LlmProviderType.GEMINI).filter { it != selected }
+        val order = listOf(selected) + listOf(LlmProviderType.GEMINI, LlmProviderType.GROQ, LlmProviderType.OPENROUTER, LlmProviderType.NIM).filter { it != selected }
         val providers = order.distinct().mapNotNull { type ->
             val key = prefs.getApiKey(type)
             if (type == LlmProviderType.LOCAL_OFFLINE || key.isBlank()) return@mapNotNull null
