@@ -20,6 +20,18 @@ enum class VoiceGender(val displayName: String) {
     MALE("Male")
 }
 
+enum class SttEngineMode(val label: String, val shortLabel: String) {
+    AUTO("Auto (Gnani + Google Offline)", "Auto"),
+    GOOGLE_DEFAULT("Google / Android Default (Offline OK)", "Google"),
+    GNANI("Gnani Vachana Only", "Gnani")
+}
+
+enum class GnaniScriptMode(val label: String, val shortLabel: String) {
+    HINGLISH_LATIN("Hinglish (Latin / Roman)", "Hinglish"),
+    CODEMIX("Code-mix (Hindi + English)", "Code-mix"),
+    ENGLISH("English (en-IN)", "English")
+}
+
 class SiaPreferences(private val context: Context) {
 
     private val prefs: SharedPreferences =
@@ -215,6 +227,32 @@ class SiaPreferences(private val context: Context) {
 
     fun setGnaniApiKey(key: String) {
         prefs.edit().putString("gnani_stt_api_key", key.trim()).apply()
+    }
+
+    fun getSttEngineMode(): SttEngineMode {
+        val raw = prefs.getString("stt_engine_mode", SttEngineMode.AUTO.name)
+        return try {
+            SttEngineMode.valueOf(raw ?: SttEngineMode.AUTO.name)
+        } catch (_: Exception) {
+            SttEngineMode.AUTO
+        }
+    }
+
+    fun setSttEngineMode(mode: SttEngineMode) {
+        prefs.edit().putString("stt_engine_mode", mode.name).apply()
+    }
+
+    fun getGnaniScriptMode(): GnaniScriptMode {
+        val raw = prefs.getString("gnani_script_mode", GnaniScriptMode.HINGLISH_LATIN.name)
+        return try {
+            GnaniScriptMode.valueOf(raw ?: GnaniScriptMode.HINGLISH_LATIN.name)
+        } catch (_: Exception) {
+            GnaniScriptMode.HINGLISH_LATIN
+        }
+    }
+
+    fun setGnaniScriptMode(mode: GnaniScriptMode) {
+        prefs.edit().putString("gnani_script_mode", mode.name).apply()
     }
 
     // Sarvam AI Text-to-Speech configuration

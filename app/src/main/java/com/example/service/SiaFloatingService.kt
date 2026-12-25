@@ -471,7 +471,7 @@ class SiaFloatingService : Service() {
                             timestamp = System.currentTimeMillis(),
                             toolName = fastCall.toolName,
                             toolStatus = fastResult.status.name,
-                            toolResult = "${fastCall.toolName}: ${fastResult.message}",
+                            toolResult = formatHumanBadge(fastCall.toolName, fastResult.message),
                             isSpoken = true
                         )
                     )
@@ -549,7 +549,7 @@ class SiaFloatingService : Service() {
                     timestamp = System.currentTimeMillis(),
                     toolName = executionResults.joinToString(", ") { it.first.toolName }.ifBlank { null },
                     toolStatus = if (executionResults.isEmpty()) null else executionResults.joinToString(", ") { it.second.status.name },
-                    toolResult = executionResults.joinToString("; ") { "${it.first.toolName}: ${it.second.message}" }.ifBlank { null },
+                    toolResult = executionResults.joinToString(" • ") { formatHumanBadge(it.first.toolName, it.second.message) }.ifBlank { null },
                     isSpoken = true
                 )
             )
@@ -616,6 +616,24 @@ class SiaFloatingService : Service() {
             roundLimitReached -> "$text Baaki kaam poora verify nahi ho paaya."
             followUpFailed -> "$text Baaki result verify nahi ho paaya."
             else -> text
+        }
+    }
+
+    private fun formatHumanBadge(toolName: String, message: String): String {
+        return when (toolName) {
+            "toggle_torch" -> if (message.contains("OFF", ignoreCase = true)) "Flashlight Off" else "Flashlight On"
+            "open_camera" -> "Camera Opened"
+            "take_photo" -> "Photo Camera"
+            "take_selfie" -> "Selfie Camera"
+            "close_app" -> "Home Screen"
+            "set_volume", "adjust_volume" -> message.removePrefix("Music ").removeSuffix(".")
+            "set_brightness", "adjust_brightness" -> message.removePrefix("Screen ").removeSuffix(".")
+            "toggle_wifi" -> "Wi-Fi Settings"
+            "toggle_bluetooth" -> "Bluetooth Settings"
+            "toggle_mobile_data" -> "Mobile Data Settings"
+            "open_app" -> message.removePrefix("Sent Android a launch request for ").removeSuffix(".")
+            "web_search" -> "Web Search"
+            else -> toolName.replace("_", " ").replaceFirstChar { it.uppercase() }
         }
     }
 

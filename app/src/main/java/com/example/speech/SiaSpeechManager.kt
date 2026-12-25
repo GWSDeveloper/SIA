@@ -5,6 +5,8 @@ import android.content.Intent
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.ToneGenerator
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +19,7 @@ import android.speech.tts.Voice
 import android.util.Log
 import com.example.permissions.SiaPermissionManager
 import com.example.preferences.SiaPreferences
+import com.example.preferences.SttEngineMode
 import com.example.preferences.VoiceGender
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,6 +93,9 @@ class SiaSpeechManager(
 
     private val _sarvamStatusMessage = MutableStateFlow("")
     val sarvamStatusMessage: StateFlow<String> = _sarvamStatusMessage.asStateFlow()
+
+    private val _activeSttLabel = MutableStateFlow("Auto")
+    val activeSttLabel: StateFlow<String> = _activeSttLabel.asStateFlow()
 
     private val _ttsDiagnosticMessage = MutableStateFlow("Initializing speech engine...")
     val ttsDiagnosticMessage: StateFlow<String> = _ttsDiagnosticMessage.asStateFlow()
@@ -398,12 +404,30 @@ class SiaSpeechManager(
             return
         }
 
+        if (_visualState.value == AssistantVisualState.SPEAKING) {
+            stopSpeaking()
+        }
+
+        val sttMode = prefs.getSttEngineMode()
         val gnaniKey = prefs.getGnaniApiKey()
-        if (gnaniKey.isNotBlank()) {
-            startGnaniListening(gnaniKey, wakeOnly = false)
+        val isOnline = hasInternetConnection()
+
+        val shouldUseGnani = when (sttMode) {
+            SttEngineMode.GOOGLE_DEFAULT -> false
+            SttEngineMode.GNANI -> gnaniKey.isNotBlank()
+            SttEngineMode.AUTO -> gnaniKey.isNotBlank() && isOnline
+        }
+
+        if (shouldUseGnani) {
+            _activeSttLabel.value = "Gnani · ${prefs.getGnaniScriptMode().shortLabel}"
+            startGnaniListening(gnaniKey, wakeOnly = false, allowGoogleFallback = (sttMode == SttEngineMode.AUTO))
             return
         }
 
+        startAndroidSpeechListening(preferOffline = !isOnline)
+    }
+
+    private fun startAndroidSpeechListening(preferOffline: Boolean) {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             if (!isSessionActive) {
                 _visualState.value = AssistantVisualState.IDLE
@@ -416,17 +440,14 @@ class SiaSpeechManager(
             return
         }
 
-        if (_visualState.value == AssistantVisualState.SPEAKING) {
-            stopSpeaking()
-        }
+        _activeSttLabel.value = if (preferOffline) "Google STT (Offline)" else "Google / Android STT"
 
         if (_visualState.value != AssistantVisualState.LISTENING) {
             _visualState.value = AssistantVisualState.PREPARING
         }
 
         val langPref = prefs.getLanguagePreference()
-        // Hinglish defaults to en-IN so speech results are more likely to be Roman text.
-        // Explicit Hindi mode remains hi-IN; explicit English mode remains en-IN.
+        // Hinglish defaults to en-IN so speech results stay in Roman/English text and hit the fast path.
         val primaryLang = when {
             langPref.equals("Hindi", ignoreCase = true) -> "hi-IN"
             langPref.equals("English", ignoreCase = true) -> "en-IN"
@@ -440,6 +461,9 @@ class SiaSpeechManager(
             putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-IN", "hi-IN", "en-US"))
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            if (preferOffline) {
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
 
             // Faster end-of-speech detection so short commands ("torch on") react briskly.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
@@ -473,6 +497,18 @@ class SiaSpeechManager(
             resetSpeechRecognizer()
             _visualState.value = AssistantVisualState.IDLE
             onRecognitionError("Failed to start voice listener: ${e.message}")
+        }
+    }
+
+    private fun hasInternetConnection(): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -513,16 +549,17 @@ class SiaSpeechManager(
         }
     }
 
-    private fun startGnaniListening(apiKey: String, wakeOnly: Boolean) {
+    private fun startGnaniListening(apiKey: String, wakeOnly: Boolean, allowGoogleFallback: Boolean = true) {
         if (isCurrentlyListening) return
         gnaniJob?.cancel()
         isCurrentlyListening = true
         _rmsAudioLevel.value = 0f
         _visualState.value = if (wakeOnly) AssistantVisualState.PAUSED else AssistantVisualState.LISTENING
+        val scriptMode = prefs.getGnaniScriptMode()
         gnaniJob = managerScope.launch {
             try {
                 val transcript = withContext(Dispatchers.IO) {
-                    gnaniSttClient.listenAndTranscribe(apiKey) { level ->
+                    gnaniSttClient.listenAndTranscribe(apiKey, scriptMode) { level ->
                         mainHandler.post { _rmsAudioLevel.value = level }
                     }
                 }.trim()
@@ -579,6 +616,9 @@ class SiaSpeechManager(
                         pauseSession(notifyUser = false)
                         onRecognitionError("Listening paused due to silence. Say '${prefs.getWakeWordPhrase()}' or tap to resume.")
                     }
+                } else if (allowGoogleFallback && !wakeOnly && SpeechRecognizer.isRecognitionAvailable(context)) {
+                    // Seamless fallback to Google/Android STT (offline-capable) so voice never breaks.
+                    startAndroidSpeechListening(preferOffline = !hasInternetConnection())
                 } else {
                     _visualState.value = if (wakeOnly) AssistantVisualState.PAUSED else AssistantVisualState.ERROR
                     onRecognitionError("Gnani STT failed: ${message.ifBlank { "check network and API key" }}.")

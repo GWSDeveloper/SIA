@@ -81,7 +81,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.SiaDatabase
 import com.example.permissions.SiaPermissionManager
+import com.example.preferences.GnaniScriptMode
 import com.example.preferences.LlmProviderType
+import com.example.preferences.SttEngineMode
 import com.example.preferences.VoiceGender
 import com.example.service.SiaFloatingService
 import com.example.ui.SiaViewModel
@@ -130,6 +132,8 @@ fun SettingsScreen(
     var speechRate by remember { mutableFloatStateOf(prefs.getSpeechRate()) }
 
     var isSarvamEnabled by remember { mutableStateOf(prefs.isSarvamTtsEnabled()) }
+    var sttEngineMode by remember { mutableStateOf(prefs.getSttEngineMode()) }
+    var gnaniScriptMode by remember { mutableStateOf(prefs.getGnaniScriptMode()) }
     var gnaniApiKeyInput by remember { mutableStateOf("") }
     var hasGnaniKeyConfigured by remember { mutableStateOf(prefs.getGnaniApiKey().isNotBlank()) }
     var sarvamApiKeyInput by remember { mutableStateOf("") }
@@ -232,12 +236,96 @@ fun SettingsScreen(
         item {
             SettingsCard(title = "Voice & Speech Engine", icon = Icons.Default.RecordVoiceOver, accentColor = SiaGreen) {
 
-                Text("Gnani.ai Speech Recognition", color = SiaTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("Speech-to-Text Engine", color = SiaTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "Use Gnani Vachana STT for Hindi/Hinglish commands. When configured, SIA uses this instead of Android speech recognition.",
+                    "Auto uses Gnani (Hinglish Latin) online and switches to Google/Android STT when offline. Or pick Google STT directly for fast offline voice commands.",
                     color = SiaTextSecondary, fontSize = 12.sp, lineHeight = 17.sp
                 )
                 Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SttEngineMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = sttEngineMode == mode,
+                            onClick = {
+                                sttEngineMode = mode
+                                prefs.setSttEngineMode(mode)
+                            },
+                            label = {
+                                Text(
+                                    text = mode.shortLabel,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (sttEngineMode == mode) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SiaCyan.copy(alpha = 0.22f),
+                                selectedLabelColor = SiaCyan,
+                                containerColor = SiaSurfaceVariantDark,
+                                labelColor = SiaTextSecondary
+                            ),
+                            modifier = Modifier.weight(1f).testTag("chip_stt_${mode.name.lowercase()}")
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = when (sttEngineMode) {
+                        SttEngineMode.AUTO -> "Active: Auto (Gnani online, Google/Android STT offline fallback)"
+                        SttEngineMode.GOOGLE_DEFAULT -> "Active: Google / Android Default STT (works offline with language pack)"
+                        SttEngineMode.GNANI -> "Active: Gnani Vachana Prisma v3.0"
+                    },
+                    color = SiaCyan,
+                    fontSize = 11.sp
+                )
+
+                if (sttEngineMode != SttEngineMode.GOOGLE_DEFAULT) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text("Gnani Output Script", color = SiaTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GnaniScriptMode.entries.forEach { script ->
+                            FilterChip(
+                                selected = gnaniScriptMode == script,
+                                onClick = {
+                                    gnaniScriptMode = script
+                                    prefs.setGnaniScriptMode(script)
+                                },
+                                label = {
+                                    Text(
+                                        text = script.shortLabel,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (gnaniScriptMode == script) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = SiaGreen.copy(alpha = 0.20f),
+                                    selectedLabelColor = SiaGreen,
+                                    containerColor = SiaSurfaceVariantDark,
+                                    labelColor = SiaTextSecondary
+                                ),
+                                modifier = Modifier.weight(1f).testTag("chip_gnani_${script.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = when (gnaniScriptMode) {
+                            GnaniScriptMode.HINGLISH_LATIN -> "Prisma v3.0 transliterate: writes English & Hindi in Roman letters so 'open torch' & 'torch off' match instantly."
+                            GnaniScriptMode.CODEMIX -> "Prisma v3.0 codemix: Hindi in Devanagari, English apps/words in Latin, numbers as digits."
+                            GnaniScriptMode.ENGLISH -> "Prisma v3.0 en-IN: optimized for pure English commands and digits."
+                        },
+                        color = SiaTextMuted,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = gnaniApiKeyInput,
                     onValueChange = {
@@ -262,7 +350,7 @@ fun SettingsScreen(
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (hasGnaniKeyConfigured) "Gnani STT configured" else "Not configured · Android STT remains active",
+                    Text(if (hasGnaniKeyConfigured) "Gnani key saved" else "No Gnani key · Google/Android STT active",
                         color = if (hasGnaniKeyConfigured) SiaGreen else SiaTextMuted, fontSize = 11.sp)
                     if (hasGnaniKeyConfigured) {
                         TextButton(onClick = {
